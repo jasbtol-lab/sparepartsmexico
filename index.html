@@ -75,6 +75,10 @@
     .catalog-link { display: inline-block; border: 1px solid var(--line); border-radius: 9px; padding: 10px 13px; color: var(--ink); background: #fff; font-size: 12px; font-weight: 750; white-space: nowrap; }
     .catalog-link:hover { border-color: var(--navy); }
     .empty-results { grid-column: 1 / -1; padding: 50px 20px; border: 1px dashed #cbd1db; border-radius: 14px; color: var(--muted); text-align: center; }
+    .pagination { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 24px; color: var(--muted); font-size: 13px; }
+    .pagination[hidden] { display: none; }
+    .pagination button { border: 1px solid var(--line); border-radius: 9px; padding: 9px 13px; color: var(--ink); background: #fff; font-weight: 700; }
+    .pagination button:disabled { cursor: not-allowed; opacity: .5; }
 
     footer { padding: 30px 0; color: #c3ccda; background: var(--navy); font-size: 13px; }
     .footer-inner { display: flex; justify-content: space-between; gap: 20px; }
@@ -175,6 +179,11 @@
       <a class="catalog-link" href="https://listado.mercadolibre.com.mx/pagina/sparepartsmexi/" target="_blank" rel="noopener noreferrer">Ver catálogo completo ↗</a>
     </div>
     <section class="product-grid" id="product-grid" aria-live="polite"></section>
+    <nav class="pagination" id="pagination" aria-label="Paginación del catálogo" hidden>
+      <button type="button" data-page="-1">Anterior</button>
+      <span id="pagination-status" aria-live="polite"></span>
+      <button type="button" data-page="1">Siguiente</button>
+    </nav>
   </main>
 
   <footer>
@@ -201,9 +210,12 @@
     const WHATSAPP_NUMBER = "7225105890";
 
     const products = window.CATALOG_PRODUCTS;
+    const PAGE_SIZE = 24;
     const money = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
     const grid = document.getElementById("product-grid");
+    const pagination = document.getElementById("pagination");
     const overlay = document.getElementById("cart-overlay");
+    let currentPage = 1;
     let cart = {};
     try { cart = JSON.parse(localStorage.getItem("refacciones-cart-v2") || "{}") || {}; } catch (error) { cart = {}; }
 
@@ -224,8 +236,17 @@
       const shown = products.filter(product =>
         `${product.name} ${product.category}`.toLocaleLowerCase("es-MX").includes(query)
       );
-      document.getElementById("catalog-count").textContent = products.length;
-      grid.innerHTML = shown.length ? shown.map(product => `
+      const pageCount = Math.ceil(shown.length / PAGE_SIZE);
+      currentPage = Math.min(currentPage, Math.max(pageCount, 1));
+      const startIndex = (currentPage - 1) * PAGE_SIZE;
+      const pageProducts = shown.slice(startIndex, startIndex + PAGE_SIZE);
+      document.getElementById("catalog-count").textContent = shown.length;
+      pagination.hidden = pageCount <= 1;
+      pagination.querySelector('[data-page="-1"]').disabled = currentPage === 1;
+      pagination.querySelector('[data-page="1"]').disabled = currentPage === pageCount;
+      document.getElementById("pagination-status").textContent =
+        `Mostrando ${shown.length ? startIndex + 1 : 0}–${Math.min(startIndex + PAGE_SIZE, shown.length)} de ${shown.length} productos · Página ${currentPage} de ${Math.max(pageCount, 1)}`;
+      grid.innerHTML = pageProducts.length ? pageProducts.map(product => `
         <article class="product">
           <div class="product-art">${product.image ? `<img src="${product.image}" alt="${escapeHtml(product.name)}" loading="lazy">` : `<span aria-hidden="true">${product.emoji}</span>`}
           </div>
@@ -288,7 +309,13 @@
       saveCart();
       showToast("Producto agregado a tu pedido");
     });
-    document.getElementById("search").addEventListener("input", renderProducts);
+    document.getElementById("search").addEventListener("input", () => { currentPage = 1; renderProducts(); });
+    pagination.addEventListener("click", event => {
+      const button = event.target.closest("[data-page]");
+      if (!button || button.disabled) return;
+      currentPage += Number(button.dataset.page);
+      renderProducts();
+    });
     document.getElementById("open-cart").addEventListener("click", () => { renderCart(); overlay.classList.add("open"); });
     document.getElementById("close-cart").addEventListener("click", () => overlay.classList.remove("open"));
     overlay.addEventListener("click", event => { if (event.target === overlay) overlay.classList.remove("open"); });
@@ -317,7 +344,10 @@
       const data = new FormData(event.target);
       const lines = Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([id, quantity]) => {
         const product = products.find(item => item.id === Number(id));
-        return `• ${quantity} × ${product.name} — ${money.format(product.price * quantity)}`;
+        return [
+          `• ${quantity} × ${product.name} — ${money.format(product.price * quantity)}`,
+          product.image ? `  Imagen: ${product.image}` : ""
+        ].filter(Boolean).join("\n");
       });
       const total = Object.entries(cart).reduce((sum, [id, quantity]) => sum + products.find(item => item.id === Number(id)).price * quantity, 0);
       const message = [
